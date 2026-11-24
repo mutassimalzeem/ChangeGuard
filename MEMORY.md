@@ -539,3 +539,9 @@ Local warm p95 in milliseconds (first page / filter / inspection) was 30,059 / 9
 PRs #27 and #28 had already delivered ZIP intake, corrections, readiness and measurement infrastructure. PRs #30–32 supplied evidence-backed conversions, review decisions and set-based visibility. Connecting these surfaced two gaps: ordinary-severity pilot findings could fall outside queue categories, and readiness previously counted commercial subjects without checking every linked source. The pilot marker now includes visible findings in the queue and activates required schedule and submission reason checks. Screen, CSV and PDF reuse the cumulative measurement projection.
 
 Limits: live provider, storage, broker and customer timings require a staging or customer run. A report is a current-access cohort view. The software has no measured savings baseline. Next task: run the operator walkthrough with an authorized pilot team, record sample coverage and compare observed review delays to a separately collected pre-pilot baseline.
+
+## 2026-11-24 — Customer pilot participation
+
+Merged intake, correction, review, independent approval and metric services provided the contractor workflow. The customer-pilot branch adds manual invitation issuance, atomic account-bound redemption, weekly feedback and scoped progress/final exports. An existing tenant account can receive a project grant before it has project access. A fixed command tied to that actor avoids broadening the project read policy. Counts of responses and distinct participants answer different questions when a participant returns over several weeks.
+
+Limits include manual account provisioning and invitation delivery, current-access reports, and self-reported timing and purchase intent. Next task is to rehearse with staging services, agree the baseline and reporting period with the contractor, then collect the first week of authorized results. See [controlled pilot operations](docs/CONTROLLED_PILOT.md).

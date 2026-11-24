@@ -32,7 +32,7 @@ from app.domain.models.foundation import (
     Tenant,
     User,
 )
-from app.domain.models.pilot import PilotOnboarding
+from app.domain.models.pilot import PilotFeedback, PilotInvitation, PilotOnboarding
 
 __all__ = [
     "RFI",
@@ -55,6 +55,8 @@ __all__ = [
     "EventEntityLink",
     "EvidenceLink",
     "PasswordResetGrant",
+    "PilotFeedback",
+    "PilotInvitation",
     "PilotOnboarding",
     "ProcessingDeadLetter",
     "Project",

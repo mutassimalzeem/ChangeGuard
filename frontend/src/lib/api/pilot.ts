@@ -33,7 +33,69 @@ const checklistSchema = z.object({
   completed: z.array(z.string()),
 });
 const root = (id: string) => `/pilot/projects/${encodeURIComponent(id)}`;
+export type ReportKind = "progress" | "final";
+const reportPath = (id: string, kind: ReportKind, format: string) =>
+  `${root(id)}/reports/${kind}/${format}`;
 export const pilotApi = {
+  async invite(id: string, email: string) {
+    return z
+      .object({ token: z.string(), expires_at: z.string() })
+      .parse((await client.post(`${root(id)}/invitations`, { email })).data);
+  },
+  async redeem(token: string) {
+    return z
+      .object({ project_id: z.string().uuid() })
+      .parse((await client.post("/pilot/invitations/accept", { token })).data);
+  },
+  async feedbackStatus(id: string, week: string) {
+    return z
+      .object({ submitted: z.boolean() })
+      .parse((await client.get(`${root(id)}/feedback/${week}`)).data);
+  },
+  async feedback(
+    id: string,
+    week: string,
+    answers: Record<string, string | number | null>,
+  ) {
+    await client.put(`${root(id)}/feedback/${week}`, answers);
+  },
+  async feedbackNotes(id: string, week: string) {
+    return z
+      .array(
+        z.object({
+          missing_features: z.string(),
+          blocking_issues: z.string(),
+          renewal_outcome: z.string(),
+        }),
+      )
+      .parse(
+        (await client.get(`${root(id)}/feedback-notes`, { params: { week } }))
+          .data,
+      );
+  },
+  async customerReport(id: string, kind: ReportKind, end?: string) {
+    return z
+      .object({
+        end: z.string(),
+        rows: z.array(z.object({ label: z.string(), value: z.string() })),
+      })
+      .parse(
+        (await client.get(reportPath(id, kind, "json"), { params: { end } }))
+          .data,
+      );
+  },
+  async exportCustomerReport(
+    id: string,
+    kind: ReportKind,
+    end: string,
+    format: "csv" | "pdf",
+  ) {
+    const result = await client.get(reportPath(id, kind, format), {
+      params: { end },
+      responseType: "blob",
+    });
+    download(result.data, `pilot-${kind}-${id}.${format}`);
+  },
   async list() {
     return z
       .array(z.object({ project_id: z.string().uuid(), name: z.string() }))

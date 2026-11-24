@@ -234,12 +234,37 @@ async def test_full_worker_to_timeline(client, test_session, owner, storage, ext
     if extension == "pilot_zip":
         from tests.test_pilot import archive
 
+        customer = User(
+            tenant_id=owner.tenant_id,
+            email="crew@example.com",
+            role="project_manager",
+            full_name="Contractor PM",
+            password_hash="test",
+        )
+        test_session.add(customer)
+        await test_session.flush()
+        customer_headers = bearer(customer)
+
         headers = bearer(owner)
         project = await client.post(
             "/api/v1/pilot/projects", headers=headers, json={"name": "Controlled pilot"}
         )
         assert project.status_code == 201, project.text
         project_id = UUID(project.json()["project_id"])
+        issued = await client.post(
+            f"/api/v1/pilot/projects/{project_id}/invitations",
+            headers=headers,
+            json={"email": customer.email},
+        )
+        assert issued.status_code == 201, issued.text
+        test_session.info.clear()
+        headers = customer_headers
+        accepted = await client.post(
+            "/api/v1/pilot/invitations/accept",
+            headers=headers,
+            json={"token": issued.json()["token"]},
+        )
+        assert accepted.status_code == 200, accepted.text
         uploaded = await client.post(
             f"/api/v1/pilot/projects/{project_id}/zip",
             headers=headers,
@@ -286,7 +311,10 @@ async def test_full_worker_to_timeline(client, test_session, owner, storage, ext
     )
     document = await test_session.get(Document, document_id, populate_existing=True)
     assert document.processing_status == "review_required", document.error_message
-    response = await client.get(f"/api/v1/projects/{project_id}/timeline", headers=bearer(owner))
+    response = await client.get(
+        f"/api/v1/projects/{project_id}/timeline",
+        headers=headers if extension == "pilot_zip" else bearer(owner),
+    )
     assert response.status_code == 200, response.text
     assert any(
         item["event_type"] == "daily_report_delay_without_link" for item in response.json()["items"]
@@ -345,6 +373,28 @@ async def test_full_worker_to_timeline(client, test_session, owner, storage, ext
             json={"cost_confirmed": True, "reason": "Verified labour and zero additional days"},
         )
         assert submitted.status_code == 200, submitted.text
+        from datetime import UTC, datetime
+
+        from app.api.v1.routes.customer_pilot import monday
+        from tests.test_customer_pilot import ANSWERS
+
+        week = monday(datetime.now(UTC).date())
+        feedback = await client.put(
+            f"/api/v1/pilot/projects/{project_id}/feedback/{week}", headers=headers, json=ANSWERS
+        )
+        assert feedback.status_code == 200, feedback.text
+        test_session.info.clear()
+        headers = bearer(owner)
+        decision = await client.post(
+            f"{order}/approve",
+            headers=headers,
+            json={"reason": "Independently verified the cited delay and submitted impacts"},
+        )
+        assert decision.status_code == 200, decision.text
+        final = await client.get(
+            f"/api/v1/pilot/projects/{project_id}/reports/final/json", headers=headers
+        )
+        assert {"label": "Weekly survey responses", "value": "1"} in final.json()["rows"]
         measured = await client.get(f"/api/v1/projects/{project_id}/metrics", headers=headers)
         assert measured.status_code == 200, measured.text
         assert measured.json()["metrics"]["risks_converted"] == 1

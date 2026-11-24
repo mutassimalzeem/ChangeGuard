@@ -400,3 +400,9 @@ A deployment must configure a positive threshold for each currency it wants to f
 ## Controlled project pilot
 
 A pilot follows one project from ZIP intake of daily reports, RFIs, drawings and supporting records through human-reviewed evidence and change-order decisions. A manager can inspect every visible pilot risk in the Review Queue, open its timeline evidence and convert an eligible finding into a draft. Before submitting, a person supplies the cost items, schedule impact in days (including an explicit zero), cost confirmation and reason. An independent authorized reviewer records the approval or rejection reason. The project team uses measured outcomes and outstanding evidence at sign-off. The audit/financial reader can export the cumulative value report as CSV or PDF.
+
+## Customer participation in a controlled pilot
+
+An owner or admin creates a pilot, issues a code for the contractor's active tenant account and shares it privately. After sign-in the recipient enters the code on Pilot onboarding to join the project with their assigned role. The contractor follows the ZIP, correction, Review Queue, timeline and draft workflow above. A separate reviewer decides the submitted draft with a reason.
+
+Each participant can submit one structured survey per project and UTC week. Pilot administrators can review customer comments by week and export weekly progress or cumulative final measurements through a selected cutoff. Any case study needs the customer's separate approval for attribution, quotations and publication.

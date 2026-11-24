@@ -225,3 +225,7 @@ Before handing over the environment to pilot users, verify and sign off on each 
 3. Sign in as a project manager. Open Review Queue, select an assigned project, filter by type and date, change sort order, and inspect source page and quotation. Open the original, then close the dialog using the keyboard. Confirm a viewer cannot access the queue.
 4. Assign a reviewer, add a note to two items, request evidence and inspect the history. Verify an unsupported risk cannot be accepted. Convert a supported risk, open the draft and find the original under Converted to change order. Retry the original command key and verify one draft and one decision.
 5. Have a second eligible manager decide a submitted change with a reason. Confirm the creator cannot self-approve. Restrict a source, refresh as a different project manager, and verify the item disappears and an old command is denied. Verify the immutable audit records and original document are retained.
+
+## Customer pilot deployment
+
+Back up PostgreSQL, apply Alembic through `0019_customer_pilot`, confirm one current head, then deploy the matching API and frontend. Verify the recipient account and independent approver are active in the intended tenant. Run the invitation, revocation, survey, report and export checks in [the staging walkthrough](docs/CONTROLLED_PILOT.md) before distributing a customer code. For an application rollback retain the additive schema and feedback. A schema downgrade drops collected invitations and surveys and requires a verified backup and retention decision.

@@ -5,11 +5,17 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { Suspense, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  PilotDashboardCounts,
   PilotFileStatus,
   PilotImportResults,
   PilotValueReport,
 } from "@/components/pilot-value-report";
 import { ProtectedRoute } from "@/components/protected-route";
+import {
+  PilotFeedbackPanel,
+  PilotInvitationForm,
+} from "@/components/customer-pilot";
+import type { ReportKind } from "@/lib/api/pilot";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/form";
 import { isApiError } from "@/lib/api/errors";
@@ -329,15 +335,18 @@ function PilotProject({
     onSuccess: refresh,
   });
   const measure = finance && !!role && hasPermission(role, "audit.read");
+  const [kind, setKind] = useState<ReportKind>("progress");
+  const [cutoff, setCutoff] = useState("");
+  const end = cutoff ? new Date(cutoff).toISOString() : undefined;
   const value = useQuery({
-    queryKey: ["pilot", actor, projectId, "value"],
-    queryFn: () => pilotApi.value(projectId!),
+    queryKey: ["pilot", actor, projectId, "value", kind, end],
+    queryFn: () => pilotApi.customerReport(projectId!, kind, end),
     enabled: !!projectId && measure,
     refetchInterval: 30000,
   });
   const exportValue = useMutation({
     mutationFn: (format: "pdf" | "csv") =>
-      pilotApi.exportValue(projectId!, value.data!.end, format),
+      pilotApi.exportCustomerReport(projectId!, kind, value.data!.end, format),
   });
   const pdf = useMutation({ mutationFn: () => pilotApi.pdf(projectId!) });
   if (
@@ -365,6 +374,10 @@ function PilotProject({
           for your pilot review.
         </p>
       </header>
+      {!projectId && <PilotInvitationForm />}
+      {projectId && role && hasPermission(role, "project.members.manage") && (
+        <PilotInvitationForm project={projectId} />
+      )}
       {!projectId ? (
         <section className="rounded-xl border border-border bg-surface p-6">
           <h2 className="text-xl font-semibold">1. Create your pilot</h2>
@@ -572,7 +585,37 @@ function PilotProject({
             )}
           </section>
           <section className="rounded-xl border border-border bg-surface p-6">
-            <h2 className="text-xl font-semibold">5. Pilot value report</h2>
+            <h2 className="text-xl font-semibold">Pilot dashboard</h2>
+            {docs.isPending && <p role="status">Loading document counts…</p>}
+            {docs.data && !docs.isError && (
+              <PilotDashboardCounts documents={docs.data} />
+            )}
+            {measure && (
+              <div className="my-4 grid gap-3 sm:grid-cols-2">
+                <label>
+                  Report period
+                  <Select
+                    value={kind}
+                    onChange={(e) => setKind(e.target.value as ReportKind)}
+                  >
+                    <option value="progress">Weekly progress report</option>
+                    <option value="final">Final report · entire pilot</option>
+                  </Select>
+                </label>
+                <label>
+                  Report cutoff (local time, optional)
+                  <Input
+                    type="datetime-local"
+                    value={cutoff}
+                    onChange={(e) => setCutoff(e.target.value)}
+                  />
+                </label>
+                <p className="text-sm text-ink-muted sm:col-span-2">
+                  Leave the cutoff blank to report through now. Weekly reports
+                  start on Monday UTC.
+                </p>
+              </div>
+            )}
             {!measure ? (
               <p>
                 Audit and financial read permissions are required for pilot
@@ -590,6 +633,11 @@ function PilotProject({
               )
             )}
           </section>
+          <PilotFeedbackPanel
+            project={projectId}
+            actor={actor}
+            measure={measure}
+          />
         </>
       )}
       {!projectId && (

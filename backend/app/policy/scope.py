@@ -14,6 +14,7 @@ from app.api.exceptions import AuthorizationError
 from app.core.database import Base
 from app.domain.models import Project, ProjectMembership, Tenant
 from app.policy.permissions import TENANT_WIDE_ROLES, Action, Role, has_permission
+from app.policy.pilot_invitation import REDEEM_PILOT
 from app.policy.review_page import PILOT_VISIBLE, REVIEW_PAGE, bind_review_read
 
 SCOPE_KEY = "access_principal"
@@ -29,6 +30,8 @@ FINANCIAL_FIELDS = {
 _WRITE_ACTIONS = {
     "projects": Action.PROJECT_UPDATE,
     "pilot_onboarding": Action.DOCUMENT_WRITE,
+    "pilot_invitations": Action.MEMBERS_MANAGE,
+    "pilot_feedback": Action.PROJECT_READ,
     "project_memberships": Action.MEMBERS_MANAGE,
     "documents": Action.DOCUMENT_WRITE,
     "document_chunks": Action.DOCUMENT_WRITE,
@@ -174,6 +177,15 @@ def _validate_orm_shape(statement):
 @event.listens_for(Session, "do_orm_execute")
 def enforce_query_scope(state):
     principal = state.session.info.get(SCOPE_KEY)
+    if state.statement is REDEEM_PILOT:
+        if principal is None or not has_permission(principal.role, Action.PROJECT_READ):
+            raise AuthorizationError()
+        state.parameters = {
+            "digest": state.parameters["digest"],
+            "tenant_id": principal.tenant_id,
+            "actor_id": principal.user_id,
+        }
+        return
     if state.statement is REVIEW_PAGE or state.statement is PILOT_VISIBLE:
         bind_review_read(state, principal)
         return
@@ -268,6 +280,18 @@ def enforce_query_scope(state):
             statement = statement.options(
                 with_loader_criteria(
                     model, model.tenant_id == principal.tenant_id, include_aliases=True
+                )
+            )
+        if table.name == "pilot_feedback" and principal.role not in TENANT_WIDE_ROLES:
+            statement = statement.options(
+                with_loader_criteria(
+                    model, model.participant_id == principal.user_id, include_aliases=True
+                )
+            )
+        if table.name == "pilot_invitations" and principal.role not in TENANT_WIDE_ROLES:
+            statement = statement.options(
+                with_loader_criteria(
+                    model, model.recipient_id == principal.user_id, include_aliases=True
                 )
             )
         if table.name == "users" and principal.role not in TENANT_WIDE_ROLES and not roster_query:
@@ -499,16 +523,20 @@ def enforce_write_scope(session, flush_context, instances):
         if is_pilot_audit or is_pilot_member:
             if pilot_audit is None:
                 raise AuthorizationError("Missing pilot audit")
-            required = (
-                Action.PROJECT_CREATE
-                if pilot_audit.action == "pilot.create"
-                else Action.DOCUMENT_WRITE
-            )
+            required = {
+                "pilot.create": Action.PROJECT_CREATE,
+                "pilot.review": Action.DOCUMENT_WRITE,
+                "pilot.checklist": Action.DOCUMENT_WRITE,
+                "pilot.invitation.issue": Action.MEMBERS_MANAGE,
+                "pilot.invitation.accept": Action.PROJECT_READ,
+                "pilot.feedback.submit": Action.PROJECT_READ,
+                "pilot.report.export": Action.AUDIT_READ,
+            }.get(pilot_audit.action)
             if (
                 pilot_audit not in session.new
                 or pilot_audit.actor_id != principal.user_id
                 or pilot_audit.tenant_id != principal.tenant_id
-                or pilot_audit.action not in {"pilot.create", "pilot.review", "pilot.checklist"}
+                or required is None
                 or pilot_audit.entity_type != "pilot"
                 or pilot_audit.entity_id != pilot_audit.project_id
                 or not has_permission(principal.role, required)
@@ -547,6 +575,24 @@ def enforce_write_scope(session, flush_context, instances):
             extraction_write = True
         else:
             extraction_write = False
+        if table.name in {"pilot_feedback", "pilot_invitations"}:
+            expected = (
+                "pilot.feedback.submit"
+                if table.name == "pilot_feedback"
+                else "pilot.invitation.issue"
+            )
+            if (
+                pilot_audit not in session.new
+                or pilot_audit.action != expected
+                or pilot_audit.project_id != instance.project_id
+                or pilot_audit.details.get("record_id") != str(instance.id)
+                or instance in session.deleted
+            ):
+                raise AuthorizationError("An audited pilot command is required")
+            if table.name == "pilot_feedback" and (
+                instance not in session.new or instance.participant_id != principal.user_id
+            ):
+                raise AuthorizationError("Feedback is a personal, append-only submission")
         action = _WRITE_ACTIONS.get(table.name)
         if table.name == "projects" and instance in session.new:
             action = Action.PROJECT_CREATE
@@ -640,7 +686,14 @@ def project_record_data(instance, principal: Principal) -> dict:
     financial = has_permission(principal.role, Action.FINANCIAL_READ)
     hidden = FINANCIAL_FIELDS.get(table.name, frozenset()) if not financial else frozenset()
     # Opaque JSON can contain arbitrary financial fields; expose through typed schemas later.
-    hidden = hidden | {"attributes", "details", "password_hash", "token_version"}
+    hidden = hidden | {
+        "attributes",
+        "details",
+        "password_hash",
+        "token_version",
+        "token_digest",
+        "answers",
+    }
     return {
         column.name: getattr(instance, column.name)
         for column in table.c
