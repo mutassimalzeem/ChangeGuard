@@ -1,5 +1,40 @@
 import { createElement as h } from "react";
 
+export function PilotDashboardCounts({
+  documents,
+}: {
+  documents: {
+    status: string;
+    processing_status?: string;
+    reviewed: boolean;
+  }[];
+}) {
+  const completed = documents.filter(
+    (d) => d.status === "linked" && d.processing_status === "completed",
+  ).length;
+  const failed = documents.filter(
+    (d) => d.status === "failed" || d.processing_status === "dead_letter",
+  ).length;
+  const counts = [
+    ["Visible documents", documents.length],
+    ["Processed successfully", completed],
+    ["Processing failures", failed],
+    ["Human-reviewed documents", documents.filter((d) => d.reviewed).length],
+  ] as const;
+  return h(
+    "dl",
+    { className: "my-4 grid grid-cols-2 gap-3 sm:grid-cols-4" },
+    ...counts.map(([label, count]) =>
+      h(
+        "div",
+        { key: label },
+        h("dt", { className: "text-sm text-ink-muted" }, label),
+        h("dd", { className: "font-semibold" }, count),
+      ),
+    ),
+  );
+}
+
 export function PilotValueReport({
   rows,
   exporting,

@@ -1,0 +1,200 @@
+name: changeguard-hosted
+
+x-logging: &logging
+  driver: awslogs
+  options:
+    awslogs-region: ${AWS_REGION:?}
+    awslogs-group: ${LOG_GROUP:?}
+    mode: non-blocking
+    max-buffer-size: 4m
+
+x-runtime: &runtime
+  image: ${BACKEND_IMAGE:?}
+  logging: *logging
+  init: true
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  environment: &backend-env
+    ENVIRONMENT: staging
+    DEBUG: "false"
+    APP_VERSION: ${RELEASE_ID:?}
+    DATABASE_URL: postgresql+asyncpg://changeguard_app:${APP_DB_PASSWORD:?}@postgres:5432/changeguard
+    JWT_SECRET: ${JWT_SECRET:?}
+    REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
+    CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/1
+    CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?}@redis:6379/2
+    OBJECT_STORAGE_ENDPOINT: s3.${AWS_REGION:?}.amazonaws.com
+    OBJECT_STORAGE_PUBLIC_URL: https://s3.${AWS_REGION:?}.amazonaws.com
+    OBJECT_STORAGE_REGION: ${AWS_REGION:?}
+    OBJECT_STORAGE_BUCKET: ${EVIDENCE_BUCKET:?}
+    OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:?}
+    OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:?}
+    OBJECT_STORAGE_SECURE: "true"
+    FRONTEND_URL: https://${PILOT_DOMAIN:?}
+    CORS_ORIGINS: '["https://${PILOT_DOMAIN:?}"]'
+    OCR_PROVIDER: tesseract
+    LLM_PROVIDER: openai
+    LLM_API_KEY: ${LLM_API_KEY:?}
+    MODEL_GATEWAY_TASKS:
+    MODEL_GATEWAY_PRICES:
+    SENTRY_DSN: ${SENTRY_DSN:?}
+    SENTRY_TRACE_SAMPLE_RATE: ${SENTRY_TRACE_SAMPLE_RATE:-0.1}
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:?}
+    logging: *logging
+    restart: unless-stopped
+    mem_limit: 3g
+    environment:
+      POSTGRES_USER: changeguard_owner
+      POSTGRES_DB: changeguard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-roles.sh:/docker-entrypoint-initdb.d/00-roles.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "changeguard_owner", "-d", "changeguard"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: ${REDIS_IMAGE:?}
+    logging: *logging
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    command: ["/bin/sh", "-ec", 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD" --maxmemory 512mb --maxmemory-policy noeviction']
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  migrate:
+    <<: *runtime
+    restart: "no"
+    environment:
+      ENVIRONMENT: staging
+      DEBUG: "false"
+      DATABASE_URL: postgresql+asyncpg://changeguard_owner:${POSTGRES_PASSWORD:?}@postgres:5432/changeguard
+    healthcheck:
+      disable: true
+    command: ["alembic", "upgrade", "0019_customer_pilot"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *runtime
+    environment:
+      <<: *backend-env
+      OTEL_SERVICE_NAME: changeguard-api
+    mem_limit: 2g
+    ports: ["127.0.0.1:18080:8000"]
+    networks: [default, ingress]
+    command: ["uvicorn", "app.main:app", "--host=0.0.0.0", "--port=8000", "--no-access-log",
+              "--proxy-headers", "--forwarded-allow-ips=172.27.221.5", "--timeout-graceful-shutdown=30"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/health/ready?strict=true"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+    stop_grace_period: 40s
+
+  worker:
+    <<: *runtime
+    environment:
+      <<: *backend-env
+      OTEL_SERVICE_NAME: changeguard-worker
+    mem_limit: 3g
+    command: ["celery", "-A", "app.core.celery_app", "worker", "--hostname=pilot-worker@%h",
+              "--loglevel=info", "--concurrency=2", "-Q", "celery,ingestion,document_processing,ai,workflow"]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", 'celery -A app.core.celery_app inspect --timeout=5 -d "pilot-worker@$$HOSTNAME" ping']
+      interval: 20s
+      timeout: 12s
+      retries: 8
+    stop_grace_period: 6m
+
+  beat:
+    <<: *runtime
+    environment:
+      ENVIRONMENT: staging
+      DEBUG: "false"
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/1
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?}@redis:6379/2
+    mem_limit: 512m
+    tmpfs: ["/tmp:mode=1777"]
+    command: ["celery", "-A", "app.core.celery_app", "beat", "--loglevel=info",
+              "--schedule=/tmp/celerybeat", "--pidfile=/tmp/celerybeat.pid"]
+    depends_on:
+      worker:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", 'test -s /tmp/celerybeat.pid && kill -0 "$$(cat /tmp/celerybeat.pid)"']
+      interval: 15s
+      timeout: 3s
+      retries: 6
+
+  frontend:
+    image: ${FRONTEND_IMAGE:?}
+    logging: *logging
+    restart: unless-stopped
+    init: true
+    mem_limit: 1g
+    security_opt: ["no-new-privileges:true"]
+    networks: [ingress]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/login"]
+      interval: 15s
+      timeout: 4s
+      retries: 8
+
+  edge:
+    image: ${CADDY_IMAGE:?}
+    logging: *logging
+    restart: unless-stopped
+    mem_limit: 256m
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PILOT_DOMAIN: ${PILOT_DOMAIN:?}
+    ports: ["8080:8080"]
+    networks:
+      ingress:
+        ipv4_address: 172.27.221.5
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/edge-health"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+
+networks:
+  ingress:
+    ipam:
+      config:
+        - subnet: 172.27.221.0/24
+
+volumes:
+  pgdata:
+  redisdata:

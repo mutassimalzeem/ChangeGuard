@@ -1,6 +1,7 @@
 """One presentation of the scoped measurements for screen and both exports."""
 
 import csv
+from collections import Counter
 from io import BytesIO, StringIO
 from xml.sax.saxutils import escape
 
@@ -55,6 +56,37 @@ def report_rows(report):
     return rows
 
 
+def feedback_rows(responses):
+    """Describe each response once per participant-week, including non-observations."""
+    from app.domain.schemas.customer_pilot import WeeklySurvey
+
+    rows = [
+        {"label": "Weekly survey responses", "value": str(len(responses))},
+        {"label": "Distinct respondents", "value": str(len({r.participant_id for r in responses}))},
+    ]
+    for field in WeeklySurvey.model_fields:
+        values = [r.answers[field] for r in responses]
+        if field in {"review_minutes", "saved_minutes"}:
+            known = [v for v in values if v is not None]
+            value = f"Mean {sum(known) / len(known):.1f} minutes" if known else "Unmeasured"
+            value += f" ({len(known)}/{len(values)} responses)"
+        elif field in {"missing_features", "blocking_issues", "renewal_outcome"}:
+            comments = [v for v in values if v]
+            value = f"{len(comments)}/{len(values)} supplied comments"
+        else:
+            value = (
+                ", ".join(f"{k}: {v}" for k, v in sorted(Counter(values).items())) or "No responses"
+            )
+        rows.append({"label": "Customer feedback / " + field.replace("_", " "), "value": value})
+    rows.append(
+        {
+            "label": "Measurement note",
+            "value": "Survey observations are self-reported per participant-week. Savings have no independently measured baseline. Intent to pay is not a purchase. Written feedback is available separately to pilot administrators.",
+        }
+    )
+    return rows
+
+
 def export_report(rows, format):
     if format == "csv":
         stream = StringIO(newline="")
@@ -70,7 +102,10 @@ def export_report(rows, format):
         return stream.getvalue().encode("utf-8")
     output = BytesIO()
     styles = getSampleStyleSheet()
-    story = [Paragraph("Pilot readiness and value", styles["Title"])]
+    title = "Pilot readiness and value"
+    if rows and rows[0]["label"] == "Pilot report":
+        title = f"{rows[0]['value']} pilot report"
+    story = [Paragraph(escape(title), styles["Title"])]
     for row in rows:
         story.extend(
             [
@@ -80,5 +115,5 @@ def export_report(rows, format):
                 Spacer(1, 4),
             ]
         )
-    SimpleDocTemplate(output).build(story)
+    SimpleDocTemplate(output, invariant=1).build(story)
     return output.getvalue()

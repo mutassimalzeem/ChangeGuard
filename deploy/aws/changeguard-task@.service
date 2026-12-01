@@ -1,0 +1,8 @@
+[Unit]
+Description=ChangeGuard hosted pilot %i
+After=docker.service network-online.target changeguard.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/changeguard/current/deploy/aws/pilot.sh %i
+TimeoutStartSec=30min

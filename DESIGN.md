@@ -503,3 +503,11 @@ Use the state filter to inspect accepted, dismissed, converted and resolved reco
 The pilot page keeps creation, checklist, ZIP outcomes, processing status and correction forms together. Managers can jump from the selected pilot to its Review Queue or project timeline. A human enters the submission reason alongside cost confirmation. Invalid pilot links offer a return to the project picker. Access changes hide unavailable reports and clear project-specific form state when switching pilots.
 
 The final dashboard section displays measurement, observation, coverage, missing evidence and next actions. CSV and PDF share its labels and values. The value report requires financial and audit access. Other participants can use their permitted onboarding actions. Empty samples display “Unmeasured”; a measured count of zero displays zero.
+
+## Customer onboarding, feedback and dashboard
+
+The signed-in contractor can paste a private invitation code on the pilot picker. Inside the pilot, the participant follows the checklist, sees individual ZIP outcomes and processing stages, and can open the existing correction and commercial workflows where their role permits. Membership administrators can issue a replacement code and see its expiry.
+
+The weekly form identifies the UTC Monday. Each experience rating offers “Not observed.” Timing fields accept zero and may be left blank. A submission receipt survives refresh. Administrators can read written product feedback for one week separately from the export.
+
+The dashboard switches between weekly progress and the cumulative final report, with an optional local-time cutoff. Tables show denominators, sample counts and missing observations. Both export buttons reuse the displayed cutoff. Access changes, expired codes, duplicate surveys, empty weeks and failed requests have visible states.

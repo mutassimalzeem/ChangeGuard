@@ -1,0 +1,10 @@
+[Unit]
+Description=ChangeGuard live OpenAI health probes
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00
+AccuracySec=15s
+Unit=changeguard-task@provider.service
+
+[Install]
+WantedBy=timers.target

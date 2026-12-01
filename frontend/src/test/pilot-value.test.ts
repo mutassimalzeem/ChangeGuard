@@ -3,10 +3,25 @@ import { test } from "node:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import {
+  PilotDashboardCounts,
   PilotValueReport,
   PilotFileStatus,
   PilotImportResults,
 } from "../components/pilot-value-report.ts";
+
+test("customer dashboard counts only supplied visible records", () => {
+  const html = render(
+    h(PilotDashboardCounts, {
+      documents: [
+        { status: "linked", processing_status: "completed", reviewed: true },
+        { status: "failed", processing_status: "dead_letter", reviewed: false },
+      ],
+    }),
+  );
+  assert.match(html, /Visible documents<\/dt><dd[^>]*>2/);
+  assert.match(html, /Processing failures<\/dt><dd[^>]*>1/);
+  assert.ok(!html.includes("exposure"));
+});
 
 test("pilot displays each import outcome and the latest processing stage", () => {
   const html = render(

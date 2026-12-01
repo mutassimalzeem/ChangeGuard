@@ -382,3 +382,9 @@ Run `tests/test_review_visibility.py` alongside the review workflow and authoriz
 ## Controlled pilot acceptance
 
 Run the pilot, pilot metrics, daily-report integration, Review Queue and change-order workflow suites against a migrated disposable PostgreSQL/pgvector database. The ZIP variant in `test_daily_report_integration.py` drives the authenticated pilot API, worker stages, timeline, queue, draft, submission guard and conversion measurement. Existing tests cover unsupported/corrupt files, duplicate retries, immutable corrections, insufficient evidence and independent reasoned approval/rejection. Additional cases compare CSV cells to the dashboard, extract PDF text, hide deleted sources across aggregates, deny restricted commercial amounts and verify role/tenant denial. Run the frontend component and contract tests, typecheck, lint and production build. Manual pilot and deployment checks are in [the pilot runbook](docs/CONTROLLED_PILOT.md).
+
+## Customer pilot acceptance
+
+Run `tests/test_customer_pilot.py` against a migrated disposable pgvector database. It checks missing observations, explicit zero, validation, intended recipient, replacement, expiry, reuse, revoked membership, foreign tenants, immutable weekly retries, financial restrictions, comment privacy, audit events, CSV rows and PDF text. The pilot ZIP variation of `tests/test_daily_report_integration.py` exercises an invited manager submitting a draft, weekly feedback and an independent approval before final reporting. Keep the existing import failure, checksum deduplication, source-visibility and insufficient-evidence suites in the pilot gate.
+
+Run the frontend survey, pilot status and measurement component tests and production build. Rehearse the [customer walkthrough](docs/CONTROLLED_PILOT.md) in two signed-in sessions before inviting the real contractor.

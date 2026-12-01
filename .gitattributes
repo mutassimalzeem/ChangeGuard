@@ -5,3 +5,6 @@ backend/tests/fixtures/extraction/*.xlsx binary
 backend/tests/fixtures/extraction/*.png binary
 backend/tests/fixtures/extraction/*.tsv text eol=lf
 backend/tests/fixtures/extraction/*.eml text eol=lf
+deploy/aws/*.sh text eol=lf
+deploy/aws/*.service text eol=lf
+deploy/aws/*.timer text eol=lf

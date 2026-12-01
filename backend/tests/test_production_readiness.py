@@ -9,12 +9,15 @@
 
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from app.core import sentry as app_sentry
 from app.core.config import Settings, get_settings
+from app.core.request_logging import RequestLoggingMiddleware
 from app.core.request_timeout import RequestTimeoutMiddleware
 from app.core.sentry import (
     capture_exception,
@@ -115,6 +118,90 @@ def test_worker_health_check_broker_and_ping():
     with patch("app.core.worker_health.celery_app", mock_celery_fail):
         healthy_fail = check_worker_health(timeout=1.0)
         assert healthy_fail is False
+
+
+def test_sentry_error_allowlist_drops_raw_request_and_exception():
+    hidden = "private-invitation-and-provider-contents"
+    tenant = str(uuid4())
+    safe = app_sentry._scrub_sentry_event(
+        {
+            "request": {"url": f"https://example.test/?token={hidden}", "data": hidden},
+            "user": {"email": hidden},
+            "extra": {"raw": hidden},
+            "tags": {"tenant_id": tenant, "untrusted": hidden},
+            "exception": {
+                "values": [
+                    {
+                        "type": "ValueError",
+                        "value": hidden,
+                        "stacktrace": {
+                            "frames": [
+                                {"function": "example", "lineno": 12, "vars": {"data": hidden}}
+                            ]
+                        },
+                    }
+                ]
+            },
+        },
+        {},
+    )
+    assert hidden not in repr(safe)
+    assert safe["tags"]["tenant_id"] == tenant
+    assert safe["exception"]["values"][0]["stacktrace"]["frames"] == [
+        {"function": "example", "lineno": 12}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_sentry_transaction_correlates_request_and_removes_payload(monkeypatch):
+    import sentry_sdk
+    from sentry_sdk.transport import Transport
+
+    envelopes = []
+
+    class MemoryTransport(Transport):
+        def capture_envelope(self, envelope):
+            envelopes.append(envelope)
+
+    hidden = "private-invitation-in-body-and-query"
+    previous = sentry_sdk.get_client()
+    original_init = sentry_sdk.init
+    monkeypatch.setattr(
+        sentry_sdk, "init", lambda **args: original_init(**args, transport=MemoryTransport)
+    )
+    monkeypatch.setattr(app_sentry.settings, "sentry_dsn", "https://public@example.test/1")
+    monkeypatch.setattr(app_sentry.settings, "sentry_trace_sample_rate", 1)
+    monkeypatch.setattr(app_sentry, "_sentry_initialized", False)
+
+    app = FastAPI()
+    app.add_middleware(RequestLoggingMiddleware)
+
+    @app.post("/redeem")
+    async def route():
+        return {"trace_id": app_sentry.current_trace_id()}
+
+    try:
+        assert app_sentry.init_sentry()
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="https://app.test"
+        ) as client:
+            response = await client.post(
+                "/redeem", params={"token": hidden}, json={"token": hidden}
+            )
+        assert response.status_code == 200 and response.headers["X-Request-ID"]
+        trace_id = response.json()["trace_id"]
+        assert trace_id
+        transactions = [
+            item.payload.json
+            for envelope in envelopes
+            for item in envelope.items
+            if item.type == "transaction"
+        ]
+        assert any(tx["contexts"]["trace"]["trace_id"] == trace_id for tx in transactions)
+        assert hidden not in repr(transactions)
+    finally:
+        sentry_sdk.get_client().close()
+        sentry_sdk.get_global_scope().set_client(previous)
 
 
 @pytest.mark.asyncio

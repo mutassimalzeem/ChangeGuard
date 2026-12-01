@@ -1,7 +1,7 @@
 # ==============================================================================
 # ChangeGuard Backend - Production Multi-Stage Dockerfile
 #
-# Hardened, non-root, reproducible Python 3.12 container.
+# Non-root Python 3.12 container.
 # Supports both API server and Celery worker roles.
 # ==============================================================================
 
@@ -14,26 +14,16 @@ WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
-
-# Install build-time OS dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    g++ \
-    libpq-dev \
-    python3-dev \
-    && rm -rf /var/lib/apt/lists/*
+    UV_LINK_MODE=copy
 
 # Create dedicated virtual environment
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-# Install Python dependencies into virtual environment
-COPY requirements.txt pyproject.toml ./
-RUN pip install --upgrade pip setuptools wheel && \
-    pip install -r requirements.txt && \
-    pip install .
+# Install the existing requirements using the digest-pinned build tool.
+COPY --from=ghcr.io/astral-sh/uv@sha256:78a7ff97cd27b7124a5f3c2aefe146170793c56a1e03321dd31a289f6d82a04f /uv /usr/local/bin/uv
+COPY requirements.txt ./
+RUN --mount=type=cache,target=/root/.cache/uv uv pip install -r requirements.txt && uv pip check
 
 # ------------------------------------------------------------------------------
 # Stage 2: Production Runtime

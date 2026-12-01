@@ -1,0 +1,47 @@
+{
+	admin off
+	auto_https off
+	log {
+		exclude http.log.access http.log.error
+	}
+	servers {
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+	}
+}
+
+http://:8080 {
+	route {
+		handle /edge-health {
+			rewrite * /api/v1/health/live
+			reverse_proxy api:8000
+		}
+		@wrong_host not host {$PILOT_DOMAIN}
+		respond @wrong_host 404
+		header Strict-Transport-Security "max-age=31536000"
+
+		handle /api/v1/health/live {
+			reverse_proxy api:8000
+		}
+		@operator path /register /register/* /api/v1/auth/register /api/v1/auth/register/* /api/v1/health /api/v1/health/* /health /health/*
+		respond @operator 404
+		handle /api/v1/* {
+			request_body {
+				max_size 55MB
+			}
+			reverse_proxy api:8000 {
+				header_up X-Forwarded-For {client_ip}
+				header_up X-Forwarded-Proto https
+				header_up -Sentry-Trace
+				header_up -Baggage
+				header_up -Traceparent
+				header_up -Tracestate
+			}
+		}
+		handle {
+			reverse_proxy frontend:3000 {
+				header_up X-Forwarded-Proto https
+			}
+		}
+	}
+}

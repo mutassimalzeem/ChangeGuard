@@ -194,12 +194,14 @@ function LoginForm() {
           </div>
         ) : null}
 
-        <p className="text-center text-xs text-ink-muted">
-          Don&apos;t have an organization workspace?{" "}
-          <Link href="/register" className="font-medium text-brand hover:underline">
-            Register here
-          </Link>
-        </p>
+        {process.env.NEXT_PUBLIC_DISABLE_SELF_REGISTRATION !== "true" ? (
+          <p className="text-center text-xs text-ink-muted">
+            Don&apos;t have an organization workspace?{" "}
+            <Link href="/register" className="font-medium text-brand hover:underline">
+              Register here
+            </Link>
+          </p>
+        ) : null}
       </CardFooter>
     </Card>
   );

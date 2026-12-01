@@ -272,3 +272,9 @@ Maintaining visibility flags per actor would require invalidation across members
 ## ADR-024 — Measure pilot outcomes from authorized workflow records
 
 Accepted 2026-11-20. The team needs a repeatable account of one pilot's intake, evidence quality and review outcomes. Reuse processing checkpoints, immutable human decisions and attributed gateway traces. Compute the value report when requested under current source access. Render screen, CSV and paginated PDF from the same measured rows. Store neither a second ledger nor a cross-role report cache. Reviewed samples determine accuracy, available timestamps determine latency and explicitly attributed calls determine cost coverage. Changes in source visibility and human corrections can change later exports. Savings estimates require a separately measured baseline.
+
+## ADR-025 — Separate customer feedback from observed pilot outcomes
+
+Accepted 2026-11-24. Use one immutable survey per participant, project and UTC week. Allow an identical retry and retain an explicit unknown for unobserved ratings and time estimates. The weekly and final reports count participant-weeks and distinct respondents and label survey timing as self-reported. Keep open-text comments in a restricted weekly view so they can inform product development without being copied into routine case-study exports.
+
+Reuse the existing source-visible operational measurements for each export. A fixed cutoff aligns the three formats, while subsequent access changes and corrections may change a regenerated report. This trades frozen historical snapshots for current evidence permissions. Verify financial outcomes and obtain separate publication consent before using the pilot in a customer case study.

@@ -71,7 +71,8 @@ async def get_document(document_id: UUID, service=Depends(get_document_service))
 
 
 @router.get("/documents/{document_id}/download-url")
-async def download_url(document_id: UUID, service=Depends(get_document_service)):
+async def download_url(document_id: UUID, response: Response, service=Depends(get_document_service)):
+    response.headers["Cache-Control"] = "no-store"
     return await service.download_url(document_id)
 
 

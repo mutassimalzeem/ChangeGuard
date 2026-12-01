@@ -32,7 +32,14 @@ FOUNDATION_TABLES = {
 SYSTEM_TABLES = {"auth_rate_limits", "authentication_events"}
 TABLES = (
     FOUNDATION_TABLES
-    | {"claims", "ai_answers", "site_photos", "pilot_onboarding"}
+    | {
+        "claims",
+        "ai_answers",
+        "site_photos",
+        "pilot_onboarding",
+        "pilot_invitations",
+        "pilot_feedback",
+    }
     | SYSTEM_TABLES
     | {"auth_sessions", "password_reset_grants", "project_memberships"}
     | {

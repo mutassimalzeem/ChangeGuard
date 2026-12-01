@@ -20,10 +20,11 @@ Ensure all production secrets are loaded from a secure secrets manager (e.g., AW
 | `JWT_SECRET` | Secret key for signing and verifying JWT tokens | Minimum 32 cryptographically random characters |
 | `REDIS_URL` | Redis broker and cache connection string | Must include authentication (`redis://:password@host:port/0`) |
 | `SENTRY_DSN` | Sentry error tracking endpoint | Valid URL starting with `https://` |
-| `S3_ENDPOINT_URL` | S3-compatible object storage endpoint | e.g., `https://s3.amazonaws.com` or MinIO URL |
-| `S3_ACCESS_KEY` | Object storage access key ID | Non-empty string |
-| `S3_SECRET_KEY` | Object storage secret key | Non-empty string |
-| `S3_BUCKET_NAME` | Dedicated bucket for ChangeGuard evidence | Must exist with server-side encryption enabled |
+| `OBJECT_STORAGE_ENDPOINT` | Internal S3 endpoint in host:port form | Compose supplies `minio:9000` |
+| `OBJECT_STORAGE_ACCESS_KEY` | Object storage access key ID | Scoped to the evidence bucket |
+| `OBJECT_STORAGE_SECRET_KEY` | Object storage secret key | Separate from operator credentials |
+| `OBJECT_STORAGE_BUCKET` | Dedicated bucket for ChangeGuard evidence | Private and covered by the staging encryption policy |
+| `OBJECT_STORAGE_PUBLIC_URL` | Browser-facing origin for signed evidence downloads | HTTPS for hosted staging |
 | `CELERY_WORKER_CONCURRENCY` | Maximum concurrent task processing threads | Integer between 1 and 64 (default: `4`) |
 | `REQUEST_TIMEOUT_SECONDS` | API request timeout threshold before HTTP 504 | Integer between 1 and 300 (default: `60`) |
 
@@ -33,27 +34,29 @@ Ensure all production secrets are loaded from a secure secrets manager (e.g., AW
 
 ### Staging Verification with Docker Compose
 
-A production-parity staging environment is defined in `docker-compose.staging.yml`.
+Use the [customer pilot staging runbook](docs/STAGING_CUSTOMER_PILOT.md) when deploying
+`docker-compose.staging.yml`. It covers secret injection, ingress, migration jobs and
+the service and workflow smoke tests.
 
 1. **Verify configuration and environment variable substitutions:**
    ```bash
-   docker-compose -f docker-compose.staging.yml config
+   docker compose --env-file .env.staging.local -p changeguard-pilot-staging -f docker-compose.staging.yml config --quiet
    ```
 
 2. **Boot staging environment:**
    ```bash
-   docker-compose -f docker-compose.staging.yml up -d
+   docker compose --env-file .env.staging.local -p changeguard-pilot-staging -f docker-compose.staging.yml up -d --build --wait
    ```
 
 3. **Verify container runtime statuses:**
    ```bash
-   docker-compose -f docker-compose.staging.yml ps
+   docker compose --env-file .env.staging.local -p changeguard-pilot-staging -f docker-compose.staging.yml ps -a
    ```
-   *Confirm all services (`postgres`, `redis`, `minio`, `api`, `worker`, `beat`, `frontend`) report `healthy`.*
+   *Confirm PostgreSQL, Redis, object storage, API, worker, beat and frontend report `healthy`. The `storage-init` and `migrate` jobs should exit with code 0.*
 
 4. **Verify container logs for startup errors:**
    ```bash
-   docker-compose -f docker-compose.staging.yml logs -f api worker
+   docker compose --env-file .env.staging.local -p changeguard-pilot-staging -f docker-compose.staging.yml logs --tail 100 api worker beat
    ```
 
 ---
@@ -62,10 +65,11 @@ A production-parity staging environment is defined in `docker-compose.staging.ym
 
 Database migrations must run before traffic reaches newly deployed application containers.
 
-1. **Execute schema migrations:**
+1. **Check schema migrations.** The staging Compose `migrate` job applies `0019_customer_pilot`
+   before API startup. In a running API container, verify the applied and bundled revisions.
    ```bash
-   # Inside the API container or migration runner:
-   alembic upgrade head
+   alembic current
+   alembic heads
    ```
 
 2. **Confirm pgvector extension and table migration status:**
@@ -85,19 +89,19 @@ ChangeGuard provides fine-grained, dependency-specific health endpoints under `/
 | Endpoint | Target Component | Success Criteria |
 | :--- | :--- | :--- |
 | `GET /health/live` | API Process Liveness | HTTP 200 `{"status": "alive"}` |
-| `GET /api/v1/health/db` | PostgreSQL (`asyncpg` probe) | HTTP 200 `{"database": "healthy"}` |
-| `GET /api/v1/health/redis` | Redis Cache & Broker ping | HTTP 200 `{"redis": "healthy"}` |
-| `GET /api/v1/health/storage` | S3 / MinIO HeadBucket probe | HTTP 200 `{"storage": "healthy"}` |
-| `GET /api/v1/health/worker` | Celery Worker inspect ping | HTTP 200 `{"worker": "healthy", "registered_workers": [...]}` |
+| `GET /api/v1/health/db` | PostgreSQL (`asyncpg` probe) | HTTP 200 with `status: healthy` and `database: connected` |
+| `GET /api/v1/health/redis` | Redis cache ping | HTTP 200 with `status: healthy` and `redis: connected` |
+| `GET /api/v1/health/storage` | S3 HeadBucket probe | HTTP 200 with `status: healthy` and `storage: connected` |
+| `GET /api/v1/health/worker` | Celery worker inspect ping | HTTP 200 with `worker: active` and a nonempty `active_workers` |
 | `GET /api/v1/health/ready?strict=true` | Full Aggregated Readiness | HTTP 200 `{"status": "ready"}` with all sub-checks healthy |
 
 ### Worker Container Internal Health Probe
 
-Celery worker containers run periodic background probes via:
+Staging uses a targeted Celery inspect ping to verify an active worker. The generic probe below
+can succeed with broker connectivity alone.
 ```bash
 python -m app.core.worker_health
 ```
-*Exits with code `0` on healthy broker connectivity and active worker ping; exits with code `1` otherwise.*
 
 ---
 
@@ -184,23 +188,22 @@ ChangeGuard enforces graceful termination to prevent truncated in-flight request
 
 ## 8. Rollback Plan
 
+For `0019_customer_pilot`, follow the [customer pilot rollback plan](docs/STAGING_CUSTOMER_PILOT.md#rollback).
+Keep the expanded schema during an application rollback. Rehearse a downgrade on a database clone.
+
 In the event of an unrecoverable failure during deployment:
 
 1. **Revert Routing / DNS:**
    - Direct ingress traffic back to the previous stable container image or blue/green cluster.
 
-2. **Roll Back Database Schema (if applicable):**
-   ```bash
-   # Revert the last applied migration:
-   alembic downgrade -1
-   ```
-   *If schema modifications were destructive, restore from the pre-deployment backup created in Step 6.*
+2. **Confirm schema compatibility.** Leave additive migrations in place during an application
+   rollback. For an incompatible revision, use its reviewed downgrade or restore plan after
+   rehearsing it on an isolated clone.
 
 3. **Restart Workers with Previous Image:**
    ```bash
-   docker-compose -f docker-compose.staging.yml down
-   # Update image tag to previous release
-   docker-compose -f docker-compose.staging.yml up -d
+   # Use the previous release's deployment configuration and release tag.
+   docker compose --env-file .env.staging.local -p changeguard-pilot-staging -f docker-compose.staging.yml up -d --no-deps --no-build api worker beat frontend
    ```
 
 ---
@@ -225,3 +228,10 @@ Before handing over the environment to pilot users, verify and sign off on each 
 3. Sign in as a project manager. Open Review Queue, select an assigned project, filter by type and date, change sort order, and inspect source page and quotation. Open the original, then close the dialog using the keyboard. Confirm a viewer cannot access the queue.
 4. Assign a reviewer, add a note to two items, request evidence and inspect the history. Verify an unsupported risk cannot be accepted. Convert a supported risk, open the draft and find the original under Converted to change order. Retry the original command key and verify one draft and one decision.
 5. Have a second eligible manager decide a submitted change with a reason. Confirm the creator cannot self-approve. Restrict a source, refresh as a different project manager, and verify the item disappears and an old command is denied. Verify the immutable audit records and original document are retained.
+
+## Customer pilot deployment
+
+For internet-facing rollout, use the [AWS hosted pilot runbook](docs/HOSTED_CUSTOMER_PILOT.md).
+For the local Docker incident and a clean restart, use the [Docker Desktop recovery runbook](docs/DOCKER_DESKTOP_RECOVERY.md).
+
+Back up PostgreSQL, apply Alembic through `0019_customer_pilot`, confirm one current head, then deploy the matching API and frontend. Verify the recipient account and independent approver are active in the intended tenant. Run the invitation, revocation, survey, report and export checks in [the staging walkthrough](docs/CONTROLLED_PILOT.md) before distributing a customer code. For an application rollback retain the additive schema and feedback. A schema downgrade drops collected invitations and surveys and requires a verified backup and retention decision.

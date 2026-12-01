@@ -1,0 +1,10 @@
+[Unit]
+Description=ChangeGuard dependency and recovery probes
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=10s
+Unit=changeguard-task@monitor.service
+
+[Install]
+WantedBy=timers.target

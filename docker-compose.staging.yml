@@ -1,285 +1,221 @@
-version: "3.8"
-
-# ==============================================================================
-# ChangeGuard - Staging Environment Docker Compose
-#
-# Production-identical orchestration configured for pilot staging deployment.
-# Enforces non-root execution, explicit resource limits, dependency healthchecks,
-# and graceful shutdown handling.
-# ==============================================================================
+x-backend: &backend
+  image: changeguard-staging-backend:${CHANGEGUARD_RELEASE:?Set CHANGEGUARD_RELEASE to the release identifier}
+  build: ./backend
+  environment:
+    ENVIRONMENT: staging
+    DEBUG: "false"
+    LOG_LEVEL: INFO
+    LOG_FORMAT: json
+    DATABASE_URL: postgresql+asyncpg://changeguard:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/changeguard
+    REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/0
+    CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/1
+    CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379/2
+    OBJECT_STORAGE_ENDPOINT: minio:9000
+    OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:?Set OBJECT_STORAGE_ACCESS_KEY}
+    OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:?Set OBJECT_STORAGE_SECRET_KEY}
+    OBJECT_STORAGE_BUCKET: changeguard
+    OBJECT_STORAGE_SECURE: "false"
+    OBJECT_STORAGE_PUBLIC_URL: ${OBJECT_STORAGE_PUBLIC_URL:?Set the browser-facing object storage origin}
+    JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+    FRONTEND_URL: ${FRONTEND_URL:?Set the browser-facing frontend origin}
+    CORS_ORIGINS: '["${FRONTEND_URL:?Set the browser-facing frontend origin}"]'
+    SENTRY_DSN: ${SENTRY_DSN:-}
+    LLM_PROVIDER: ${LLM_PROVIDER:-none}
+    LLM_API_KEY: ${LLM_API_KEY:-}
+    DEFAULT_CLASSIFICATION_MODEL: ${DEFAULT_CLASSIFICATION_MODEL:-gpt-4o-mini}
+    DEFAULT_EXTRACTION_MODEL: ${DEFAULT_EXTRACTION_MODEL:-gpt-4o-mini}
+    EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+    MODEL_GATEWAY_TASKS:
+    MODEL_GATEWAY_PRICES:
+    REVIEW_HIGH_VALUE_THRESHOLDS:
+    OCR_PROVIDER: tesseract
+    REQUEST_TIMEOUT_SECONDS: "60"
+  restart: unless-stopped
+  init: true
+  security_opt:
+    - no-new-privileges:true
 
 services:
-  # ----------------------------------------------------------------------------
-  # PostgreSQL with pgvector extension
-  # ----------------------------------------------------------------------------
   postgres:
     image: pgvector/pgvector:pg16
-    container_name: changeguard-staging-postgres
     restart: unless-stopped
+    cpus: 2
+    mem_limit: 2g
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-changeguard}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-staging_secure_db_pass_2026}
-      POSTGRES_DB: ${POSTGRES_DB:-changeguard}
-    ports:
-      - "127.0.0.1:5432:5432"
+      POSTGRES_USER: changeguard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: changeguard
     volumes:
       - staging_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-changeguard} -d ${POSTGRES_DB:-changeguard}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-    deploy:
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 2048M
-    networks:
-      - staging_net
+      test: ["CMD", "pg_isready", "-U", "changeguard", "-d", "changeguard"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
-  # ----------------------------------------------------------------------------
-  # Redis 7 Cache & Celery Message Broker
-  # ----------------------------------------------------------------------------
   redis:
     image: redis:7-alpine
-    container_name: changeguard-staging-redis
     restart: unless-stopped
-    command: >
-      redis-server
-      --appendonly yes
-      --requirepass ${REDIS_PASSWORD:-staging_redis_pass_2026}
-      --maxmemory 512mb
-      --maxmemory-policy allkeys-lru
-    ports:
-      - "127.0.0.1:6379:6379"
+    cpus: 1
+    mem_limit: 1g
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command:
+      - /bin/sh
+      - -ec
+      - exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD" --maxmemory 512mb --maxmemory-policy noeviction
     volumes:
       - staging_redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-staging_redis_pass_2026}", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 5s
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 1024M
-    networks:
-      - staging_net
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
-  # ----------------------------------------------------------------------------
-  # MinIO S3-Compatible Object Storage
-  # ----------------------------------------------------------------------------
   minio:
-    image: minio/minio:RELEASE.2024-01-16T16-07-38Z
-    container_name: changeguard-staging-minio
+    image: pgsty/silo@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329
     restart: unless-stopped
-    command: server /data --console-address ":9001"
+    cpus: 1
+    mem_limit: 1g
+    command: ["server", "/data", "--console-address", ":9001"]
     environment:
-      MINIO_ROOT_USER: ${OBJECT_STORAGE_ACCESS_KEY:-changeguard_staging_minio}
-      MINIO_ROOT_PASSWORD: ${OBJECT_STORAGE_SECRET_KEY:-staging_minio_pass_2026}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}
     ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
+      - "127.0.0.1:${STAGING_STORAGE_PORT:-9000}:9000"
     volumes:
       - staging_minio_data:/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 1024M
-    networks:
-      - staging_net
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
 
-  # ----------------------------------------------------------------------------
-  # ChangeGuard FastAPI Application Server
-  # ----------------------------------------------------------------------------
-  api:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: changeguard-staging-api
-    restart: unless-stopped
-    stop_grace_period: 30s
+  storage-init:
+    image: pgsty/mc@sha256:b532278b7a3747dbab6fe45eebb40a653efa704e6758e24e9d9ec54fc96c1800
+    depends_on:
+      minio:
+        condition: service_healthy
     environment:
-      REVIEW_HIGH_VALUE_THRESHOLDS:
-      ENVIRONMENT: staging
-      DEBUG: "false"
-      LOG_LEVEL: INFO
-      LOG_FORMAT: json
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-changeguard}:${POSTGRES_PASSWORD:-staging_secure_db_pass_2026}@postgres:5432/${POSTGRES_DB:-changeguard}
-      REDIS_URL: redis://:${REDIS_PASSWORD:-staging_redis_pass_2026}@redis:6379/0
-      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-staging_redis_pass_2026}@redis:6379/1
-      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-staging_redis_pass_2026}@redis:6379/2
-      OBJECT_STORAGE_ENDPOINT: minio:9000
-      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-changeguard_staging_minio}
-      OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:-staging_minio_pass_2026}
-      OBJECT_STORAGE_BUCKET: changeguard
-      OBJECT_STORAGE_SECURE: "false"
-      JWT_SECRET: ${JWT_SECRET:-staging_super_secret_jwt_key_32_characters_minimum}
-      SENTRY_DSN: ${SENTRY_DSN:-}
-      REQUEST_TIMEOUT_SECONDS: "60"
-      CELERY_WORKER_CONCURRENCY: "4"
-      LLM_PROVIDER: ${LLM_PROVIDER:-none}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      OCR_PROVIDER: ${OCR_PROVIDER:-tesseract}
-      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
-    ports:
-      - "8000:8000"
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}
+      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:?Set OBJECT_STORAGE_ACCESS_KEY}
+      OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:?Set OBJECT_STORAGE_SECRET_KEY}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        test "$$MINIO_ROOT_USER" != "$$OBJECT_STORAGE_ACCESS_KEY"
+        mc alias set staging http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null
+        mc mb --ignore-existing staging/changeguard
+        mc anonymous set none staging/changeguard
+        cat >/tmp/changeguard-policy.json <<'POLICY'
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {"Effect":"Allow","Action":["s3:GetBucketLocation","s3:ListBucket"],"Resource":["arn:aws:s3:::changeguard"]},
+            {"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],"Resource":["arn:aws:s3:::changeguard/*"]}
+          ]
+        }
+        POLICY
+        mc admin policy create staging changeguard-objects /tmp/changeguard-policy.json
+        mc admin user add staging "$$OBJECT_STORAGE_ACCESS_KEY" "$$OBJECT_STORAGE_SECRET_KEY" >/dev/null
+        mc admin policy attach staging changeguard-objects --user "$$OBJECT_STORAGE_ACCESS_KEY" >/dev/null
+
+  migrate:
+    <<: *backend
+    restart: "no"
+    healthcheck:
+      disable: true
     depends_on:
       postgres:
         condition: service_healthy
+    command: ["alembic", "upgrade", "0019_customer_pilot"]
+
+  api:
+    <<: *backend
+    cpus: 2
+    mem_limit: 2g
+    ports:
+      - "127.0.0.1:${STAGING_API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
       redis:
-        condition: service_healthy
-      minio:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:8000/api/v1/health/ready || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 3
-      start_period: 15s
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "30"]
-    deploy:
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 2048M
-    networks:
-      - staging_net
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/health/ready?strict=true"]
+      interval: 10s
+      timeout: 8s
+      retries: 10
+    stop_grace_period: 40s
 
-  # ----------------------------------------------------------------------------
-  # ChangeGuard Celery Async Worker
-  # ----------------------------------------------------------------------------
   worker:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: changeguard-staging-worker
-    restart: unless-stopped
-    stop_grace_period: 45s
-    environment:
-      ENVIRONMENT: staging
-      DEBUG: "false"
-      LOG_LEVEL: INFO
-      LOG_FORMAT: json
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-changeguard}:${POSTGRES_PASSWORD:-staging_secure_db_pass_2026}@postgres:5432/${POSTGRES_DB:-changeguard}
-      REDIS_URL: redis://:${REDIS_PASSWORD:-staging_redis_pass_2026}@redis:6379/0
-      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-staging_redis_pass_2026}@redis:6379/1
-      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-staging_redis_pass_2026}@redis:6379/2
-      OBJECT_STORAGE_ENDPOINT: minio:9000
-      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-changeguard_staging_minio}
-      OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:-staging_minio_pass_2026}
-      OBJECT_STORAGE_BUCKET: changeguard
-      OBJECT_STORAGE_SECURE: "false"
-      JWT_SECRET: ${JWT_SECRET:-staging_super_secret_jwt_key_32_characters_minimum}
-      SENTRY_DSN: ${SENTRY_DSN:-}
-      REQUEST_TIMEOUT_SECONDS: "60"
-      CELERY_WORKER_CONCURRENCY: "4"
-      LLM_PROVIDER: ${LLM_PROVIDER:-none}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      OCR_PROVIDER: ${OCR_PROVIDER:-tesseract}
+    <<: *backend
+    cpus: 2
+    mem_limit: 3g
     depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      minio:
-        condition: service_healthy
       api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "python -m app.core.worker_health || exit 1"]
-      interval: 30s
+      test: ["CMD-SHELL", 'celery -A app.core.celery_app inspect --timeout=5 -d "pilot-worker@$$HOSTNAME" ping']
+      interval: 15s
       timeout: 10s
-      retries: 3
-      start_period: 20s
-    command: [
-      "celery",
-      "-A", "app.core.celery_app",
-      "worker",
-      "--loglevel=info",
-      "--concurrency=4",
-      "-Q", "celery,ingestion,document_processing,ai,workflow"
-    ]
-    deploy:
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 3072M
-    networks:
-      - staging_net
+      retries: 8
+      start_period: 15s
+    command:
+      - celery
+      - -A
+      - app.core.celery_app
+      - worker
+      - --hostname=pilot-worker@%h
+      - --loglevel=info
+      - --concurrency=2
+      - -Q
+      - celery,ingestion,document_processing,ai,workflow
+    stop_grace_period: 6m
 
-  # ----------------------------------------------------------------------------
-  # ChangeGuard Celery Periodic Scheduler (Beat)
-  # ----------------------------------------------------------------------------
   beat:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: changeguard-staging-beat
-    restart: unless-stopped
-    environment:
-      ENVIRONMENT: staging
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-changeguard}:${POSTGRES_PASSWORD:-staging_secure_db_pass_2026}@postgres:5432/${POSTGRES_DB:-changeguard}
-      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-staging_redis_pass_2026}@redis:6379/1
-      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-staging_redis_pass_2026}@redis:6379/2
+    <<: *backend
+    cpus: 0.5
+    mem_limit: 512m
     depends_on:
-      redis:
+      worker:
         condition: service_healthy
-    command: ["celery", "-A", "app.core.celery_app", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
-    deploy:
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 512M
-    networks:
-      - staging_net
+    healthcheck:
+      test: ["CMD-SHELL", 'test -s /tmp/celerybeat.pid && kill -0 "$$(cat /tmp/celerybeat.pid)"']
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    command:
+      - celery
+      - -A
+      - app.core.celery_app
+      - beat
+      - --loglevel=info
+      - --schedule=/tmp/celerybeat-schedule
+      - --pidfile=/tmp/celerybeat.pid
 
-  # ----------------------------------------------------------------------------
-  # ChangeGuard Next.js Web Frontend
-  # ----------------------------------------------------------------------------
   frontend:
+    image: changeguard-staging-frontend:${CHANGEGUARD_RELEASE:?Set CHANGEGUARD_RELEASE to the release identifier}
     build:
       context: ./frontend
-      dockerfile: Dockerfile
-    container_name: changeguard-staging-frontend
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:?Set the browser-facing API base URL including /api/v1}
     restart: unless-stopped
+    cpus: 1
+    mem_limit: 1g
+    init: true
+    security_opt:
+      - no-new-privileges:true
     ports:
-      - "3000:3000"
-    environment:
-      NODE_ENV: production
-      NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+      - "127.0.0.1:${STAGING_FRONTEND_PORT:-3000}:3000"
     depends_on:
       api:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3000 || exit 1"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 1024M
-    networks:
-      - staging_net
 
 volumes:
   staging_postgres_data:
   staging_redis_data:
   staging_minio_data:
-
-networks:
-  staging_net:
-    driver: bridge

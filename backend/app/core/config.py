@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import (
+    AnyHttpUrl,
     Field,
     PostgresDsn,
     StringConstraints,
@@ -126,6 +127,7 @@ class Settings(BaseSettings):
     )
     object_storage_secure: bool = False
     object_storage_region: str = "us-east-1"
+    object_storage_public_url: AnyHttpUrl | None = None
 
     # LLM / AI
     llm_provider: Literal["openai", "anthropic", "none"] = Field(
@@ -175,6 +177,7 @@ class Settings(BaseSettings):
     otel_endpoint: str | None = Field(default=None, validation_alias="OTEL_ENDPOINT")
     otel_service_name: str = "changeguard"
     sentry_dsn: str | None = Field(default=None, validation_alias="SENTRY_DSN")
+    sentry_trace_sample_rate: float = Field(default=0.1, ge=0, le=1, allow_inf_nan=False)
     log_format: Literal["json", "console"] = "json"
 
     # Frontend
