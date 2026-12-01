@@ -129,8 +129,11 @@ for the original uncommitted diff.
   round-trip was not rerun in this session. The earlier local rehearsal report
   records a 0018 → 0019 → 0018 → 0019 round-trip; repeat it on a disposable
   database before merge.
-- Backend Ruff: pass. Targeted mypy across 10 changed runtime modules/scripts:
-  pass. Full mypy reports one error in the unchanged
+- Backend Ruff: pass. CI initially resolved Sentry SDK 3.x from the open-ended
+  dependency range, which broke initialization and typing; both manifests now
+  constrain Sentry to `>=2,<3`. After the correction, all 136 `backend/app`
+  files pass local mypy and all 8 production-readiness tests pass. A separate
+  repository-wide mypy run reports one error in unchanged
   `backend/tests/fixtures/extraction/generate.py:74` (`Document.save(Path)` type
   mismatch); that file is unchanged from `origin/main`.
 - Backend dependency declaration parity: 56 package names match between
@@ -195,7 +198,7 @@ client notifications, approvals or financial calculations.
 **Validation:** Backend 657 passed / 423 skipped (database-backed tests need a
 disposable `TEST_DATABASE_ADMIN_URL`); frontend 22 passed, lint, typecheck and
 production build passed; backend Ruff, targeted mypy, Python compilation,
-dependency parity, `pip check`, npm audits and Compose configuration passed.
+  dependency parity, `pip check`, npm audits and Compose configuration passed.
 CloudFormation JSON/structural checks passed. cfn-lint, AWS validation, Docker
 image build and hosted smoke remain pending in an AWS/Docker-enabled CI runner.
 

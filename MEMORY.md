@@ -561,7 +561,10 @@ tests passed, plus lint, typecheck, build, dependency and static deployment
 checks. Blockers before merge/deployment: database-backed tests and migration
 round-trip need a disposable PostgreSQL/pgvector service; Docker image builds,
 AWS/cfn-lint validation, hosted smoke and all hosted acceptance remain pending.
-Full mypy retains one error in an unchanged extraction fixture. GitHub PR state
-could not be refreshed, and the release PR has not yet been created. Do not tag
+PR #34 is open at `https://github.com/mutassimalzeem/ChangeGuard/pull/34`.
+Its first CI run exposed the unbounded Sentry SDK major-version range; the
+candidate now pins `<3` and local CI-equivalent type and Sentry checks pass. The
+new CI run must complete before review. A separate repository-wide mypy run
+retains one error in an unchanged extraction fixture. Do not tag
 `v0.1.0-rc.1` until the reviewed candidate is merged. No hosted acceptance or
 customer savings have been established.
