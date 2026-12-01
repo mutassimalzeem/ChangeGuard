@@ -85,6 +85,7 @@ class ObjectStorageService:
 
     def __init__(self):
         self._client = None
+        self._signing_client = None
         self._bucket = settings.object_storage_bucket
 
     def store_original(self, object_key: str, stream: BinaryIO, mime_type: str) -> None:
@@ -104,18 +105,25 @@ class ObjectStorageService:
     def client(self):
         """Get or create S3 client."""
         if self._client is None:
-            self._client = boto3.client(
-                "s3",
-                endpoint_url=f"{'https' if settings.object_storage_secure else 'http'}://{settings.object_storage_endpoint}",
-                aws_access_key_id=settings.object_storage_access_key,
-                aws_secret_access_key=settings.object_storage_secret_key,
-                region_name=settings.object_storage_region,
-                config=BotoConfig(
-                    signature_version="s3v4",
-                    retries={"max_attempts": 3, "mode": "standard"},
-                ),
-            )
+            scheme = "https" if settings.object_storage_secure else "http"
+            self._client = self._s3_client(f"{scheme}://{settings.object_storage_endpoint}")
         return self._client
+
+    def _s3_client(self, endpoint_url: str):
+        return boto3.client(
+            "s3",
+            endpoint_url=endpoint_url,
+            aws_access_key_id=settings.object_storage_access_key,
+            aws_secret_access_key=settings.object_storage_secret_key,
+            region_name=settings.object_storage_region,
+            config=BotoConfig(
+                signature_version="s3v4",
+                s3={"addressing_style": "path"},
+                connect_timeout=3,
+                read_timeout=15,
+                retries={"max_attempts": 3, "mode": "standard"},
+            ),
+        )
 
     def _validate_file(self, filename: str, content: bytes) -> tuple[str, str]:
         """Validate file extension, MIME type, magic bytes, and size.
@@ -272,7 +280,12 @@ class ObjectStorageService:
             expiry_seconds = 604800
 
         try:
-            url = self.client.generate_presigned_url(
+            client = self.client
+            if settings.object_storage_public_url:
+                if self._signing_client is None:
+                    self._signing_client = self._s3_client(str(settings.object_storage_public_url))
+                client = self._signing_client
+            url = client.generate_presigned_url(
                 "get_object",
                 Params={"Bucket": self._bucket, "Key": object_key},
                 ExpiresIn=expiry_seconds,

@@ -22,6 +22,7 @@ class RequestLoggingMiddleware:
             return
 
         from app.core.logging import get_logger
+        from app.core.sentry import current_trace_id
 
         state = scope.setdefault("state", {})
         state["request_id"] = str(uuid4())
@@ -47,6 +48,7 @@ class RequestLoggingMiddleware:
                     path=getattr(route, "path", "<unmatched>"),
                     status_code=status_code,
                     duration_ms=round((perf_counter() - started) * 1000, 3),
+                    trace_id=current_trace_id(),
                 )
             finally:
                 request_context.reset(token)

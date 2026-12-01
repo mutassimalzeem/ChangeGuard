@@ -1,7 +1,14 @@
 """Celery application configuration with graceful shutdown and error tracking."""
 
 from celery import Celery
-from celery.signals import setup_logging, task_failure, worker_shutdown, worker_shutting_down
+from celery.signals import (
+    setup_logging,
+    task_failure,
+    worker_process_init,
+    worker_process_shutdown,
+    worker_shutdown,
+    worker_shutting_down,
+)
 from kombu import Queue
 
 from app.core.config import get_settings
@@ -16,6 +23,20 @@ def configure_worker_logging(**kwargs):
     from app.core.logging import configure_logging
 
     configure_logging()
+
+
+@worker_process_init.connect
+def start_worker_telemetry(**kwargs):
+    from app.core.sentry import init_sentry
+
+    init_sentry()
+
+
+@worker_process_shutdown.connect
+def stop_worker_telemetry(**kwargs):
+    from app.core.sentry import flush_sentry
+
+    flush_sentry()
 
 
 celery_app = Celery(
@@ -100,13 +121,9 @@ def on_task_failure(
                     "task_id": str(task_id),
                     "component": "celery_worker",
                 },
-                extra={
-                    "task_args": str(args)[:500] if args else None,
-                    "task_kwargs_keys": list(kwargs.keys()) if kwargs else [],
-                },
             )
         except Exception as err:
-            logger.error("Failed to capture Celery task exception", error=str(err))
+            logger.error("Failed to capture Celery task exception", failure_type=type(err).__name__)
 
 
 @worker_shutting_down.connect

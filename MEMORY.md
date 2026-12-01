@@ -545,3 +545,23 @@ Limits: live provider, storage, broker and customer timings require a staging or
 Merged intake, correction, review, independent approval and metric services provided the contractor workflow. The customer-pilot branch adds manual invitation issuance, atomic account-bound redemption, weekly feedback and scoped progress/final exports. An existing tenant account can receive a project grant before it has project access. A fixed command tied to that actor avoids broadening the project read policy. Counts of responses and distinct participants answer different questions when a participant returns over several weeks.
 
 Limits include manual account provisioning and invitation delivery, current-access reports, and self-reported timing and purchase intent. Next task is to rehearse with staging services, agree the baseline and reporting period with the contractor, then collect the first week of authorized results. See [controlled pilot operations](docs/CONTROLLED_PILOT.md).
+
+## 2026-12-01 — Customer pilot release candidate
+
+Prepared `release/customer-pilot-v0.1.0-rc.1` in a separate worktree from
+fetched `origin/main` `480310630ceec768b33bbe2a7bdf47e98967b570`. The customer
+workflow commits were cherry-picked without conflicts; the remaining source
+worktree diff was classified and copied without deleting it. The developer
+Docker Desktop recovery note and unrelated daily-delay work were excluded.
+See [release candidate record](docs/RELEASE_CANDIDATE.md) for exact inventory,
+validation, deployment prerequisites, rollback and limitations.
+
+Local checks recorded 657 backend tests passed and 423 skipped, 22 frontend
+tests passed, plus lint, typecheck, build, dependency and static deployment
+checks. Blockers before merge/deployment: database-backed tests and migration
+round-trip need a disposable PostgreSQL/pgvector service; Docker image builds,
+AWS/cfn-lint validation, hosted smoke and all hosted acceptance remain pending.
+Full mypy retains one error in an unchanged extraction fixture. GitHub PR state
+could not be refreshed, and the release PR has not yet been created. Do not tag
+`v0.1.0-rc.1` until the reviewed candidate is merged. No hosted acceptance or
+customer savings have been established.

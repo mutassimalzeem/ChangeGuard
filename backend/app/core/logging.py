@@ -57,6 +57,7 @@ class JSONFormatter(logging.Formatter):
             timestamp=datetime.fromtimestamp(record.created, UTC).isoformat(),
             level=record.levelname.lower(),
             service=settings.otel_service_name,
+            release=settings.app_version,
             environment=settings.environment,
             request_id=context.get("request_id"),
         )

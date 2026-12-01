@@ -296,6 +296,21 @@ class TestObjectStorageService:
             "get_object", Params={"Bucket": service._bucket, "Key": "test/key.pdf"}, ExpiresIn=3600
         )
 
+    def test_public_signing_origin_keeps_internal_storage_client(self, service, monkeypatch):
+        from app.domain.services.object_storage import settings
+
+        monkeypatch.setattr(settings, "object_storage_public_url", "https://evidence.example.com")
+        signer = MagicMock()
+        signer.generate_presigned_url.return_value = "https://evidence.example.com/signed"
+        with patch.object(service, "_s3_client", return_value=signer) as client_factory:
+            assert service.generate_presigned_url("test/key.pdf") == "https://evidence.example.com/signed"
+            service.generate_presigned_url("test/second.pdf")
+        client_factory.assert_called_once_with("https://evidence.example.com")
+        service._client.generate_presigned_url.assert_not_called()
+        service._client.delete_object.assert_not_called()
+        service.delete_file("test/key.pdf")
+        service._client.delete_object.assert_called_once()
+
     def test_generate_presigned_url_max_expiry(self, service):
         """Test presigned URL with max expiry (7 days)."""
         service._client.generate_presigned_url.return_value = "https://example.com/presigned-url"

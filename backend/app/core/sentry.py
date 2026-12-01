@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from typing import Any, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
@@ -18,28 +18,76 @@ SentryLevel = Literal["fatal", "critical", "error", "warning", "info", "debug"]
 _sentry_initialized = False
 
 
-def _scrub_sentry_event(event: Any, hint: Any) -> Any:
-    """Scrub sensitive credentials and PII from Sentry error events."""
-    # Redact request headers if present
-    request_data = event.get("request", {})
-    if "headers" in request_data and isinstance(request_data["headers"], dict):
-        for header in ("authorization", "cookie", "x-api-key", "set-cookie", "proxy-authorization"):
-            if header in request_data["headers"]:
-                request_data["headers"][header] = "[REDACTED]"
+def _select(mapping, keys):
+    return {key: mapping[key] for key in keys if key in mapping}
 
-    # Attach current tenant and request ID from request context
+
+def _scrub_sentry_event(event: Any, _hint: Any) -> Any:
+    """Allow only correlation, timing and static stack metadata in exported events."""
+    safe = _select(
+        event,
+        (
+            "event_id",
+            "timestamp",
+            "start_timestamp",
+            "type",
+            "platform",
+            "level",
+            "sdk",
+        ),
+    )
+    safe.update(environment=settings.environment, release=f"changeguard@{settings.app_version}")
     context = request_context.get() or {}
-    tags = event.setdefault("tags", {})
-    if "tenant_id" in context:
-        tags["tenant_id"] = str(context["tenant_id"])
-    if "request_id" in context:
-        tags["request_id"] = str(context["request_id"])
+    tags = {"service": settings.otel_service_name}
+    for key in ("tenant_id", "request_id"):
+        value = context.get(key) or event.get("tags", {}).get(key)
+        if value:
+            try:
+                tags[key] = str(UUID(str(value)))
+            except ValueError:
+                continue
+    safe["tags"] = tags
+    trace_fields = ("trace_id", "span_id", "parent_span_id", "op", "status")
+    trace = event.get("contexts", {}).get("trace")
+    if trace:
+        safe["contexts"] = {"trace": _select(trace, trace_fields)}
+    if event.get("type") == "transaction":
+        safe["transaction"] = (
+            "HTTP request" if trace and trace.get("op") == "http.server" else "Task"
+        )
+        safe["spans"] = [
+            _select(span, (*trace_fields, "start_timestamp", "timestamp"))
+            for span in event.get("spans", [])
+        ]
+    errors = event.get("exception", {}).get("values", [])
+    if errors:
+        safe["exception"] = {
+            "values": [
+                {
+                    **_select(error, ("type", "module")),
+                    "value": "Application exception",
+                    "stacktrace": {
+                        "frames": [
+                            _select(frame, ("module", "function", "lineno", "in_app"))
+                            for frame in error.get("stacktrace", {}).get("frames", [])
+                        ]
+                    },
+                }
+                for error in errors
+            ]
+        }
+    elif event.get("type") != "transaction":
+        safe["message"] = "Application event"
+    return safe
 
-    # Redact extra context
-    if "extra" in event and isinstance(event["extra"], dict):
-        event["extra"] = redact(event["extra"])
 
-    return event
+def current_trace_id() -> str | None:
+    if not _sentry_initialized:
+        return None
+    from sentry_sdk import get_current_span
+
+    span = get_current_span()
+    return span.trace_id if span else None
 
 
 def init_sentry() -> bool:
@@ -59,23 +107,25 @@ def init_sentry() -> bool:
         import sentry_sdk
         from sentry_sdk.integrations.celery import CeleryIntegration
         from sentry_sdk.integrations.fastapi import FastApiIntegration
-        from sentry_sdk.integrations.redis import RedisIntegration
-        from sentry_sdk.integrations.sqlalchemy import SqlalchemyIntegration
-
-        traces_sample_rate = 1.0 if settings.environment == "staging" else 0.1
+        from sentry_sdk.integrations.starlette import StarletteIntegration
 
         sentry_sdk.init(
             dsn=settings.sentry_dsn,
             environment=settings.environment,
             release=f"changeguard@{settings.app_version}",
-            traces_sample_rate=traces_sample_rate,
+            traces_sample_rate=settings.sentry_trace_sample_rate,
             send_default_pii=False,
+            max_request_body_size="never",
+            include_local_variables=False,
+            max_breadcrumbs=0,
+            default_integrations=False,
+            trace_propagation_targets=[],
             before_send=_scrub_sentry_event,
+            before_send_transaction=_scrub_sentry_event,
             integrations=[
+                StarletteIntegration(transaction_style="endpoint"),
                 FastApiIntegration(transaction_style="endpoint"),
                 CeleryIntegration(),
-                SqlalchemyIntegration(),
-                RedisIntegration(),
             ],
         )
         _sentry_initialized = True
@@ -91,7 +141,7 @@ def init_sentry() -> bool:
         )
         return False
     except Exception as exc:
-        logger.error("Failed to initialize Sentry SDK", error=str(exc))
+        logger.error("Failed to initialize Sentry SDK", failure_type=type(exc).__name__)
         return False
 
 
@@ -138,7 +188,9 @@ def capture_exception(
                 if sentry_event_id:
                     event_id = str(sentry_event_id)
         except Exception as sentry_err:
-            logger.error("Failed sending exception to Sentry", error=str(sentry_err))
+            logger.error(
+                "Failed sending exception to Sentry", failure_type=type(sentry_err).__name__
+            )
 
     # Always log structured error event
     logger.error(
@@ -146,7 +198,6 @@ def capture_exception(
         action="sentry_error_captured",
         event_id=event_id,
         exception_type=type(exc).__name__,
-        exception_message=str(exc),
         tags=merged_tags,
         extra=safe_extra,
     )
@@ -188,10 +239,10 @@ def capture_message(
                 if sentry_event_id:
                     event_id = str(sentry_event_id)
         except Exception as sentry_err:
-            logger.error("Failed sending message to Sentry", error=str(sentry_err))
+            logger.error("Failed sending message to Sentry", failure_type=type(sentry_err).__name__)
 
     logger.info(
-        message,
+        "Application message captured",
         action="sentry_message_captured",
         event_id=event_id,
         level=level,
@@ -226,4 +277,4 @@ def flush_sentry(timeout: float = 2.0) -> None:
 
             sentry_sdk.flush(timeout=timeout)
         except Exception as exc:
-            logger.error("Error flushing Sentry SDK", error=str(exc))
+            logger.error("Error flushing Sentry SDK", failure_type=type(exc).__name__)

@@ -22,6 +22,12 @@ Main commit `146b7ce` included merged PRs #27–32. The onboarding page, per-fil
 
 ## Deployment verification
 
+Use the [hosted AWS runbook](HOSTED_CUSTOMER_PILOT.md) for HTTPS, runtime secrets, live-provider verification, monitoring, backups and customer sign-off.
+
+Follow the [customer pilot staging runbook](STAGING_CUSTOMER_PILOT.md) for the Compose deployment,
+service and workflow smoke checks, fault exercises, and rollback. The [deployment verification
+report](STAGING_CUSTOMER_PILOT_VERIFICATION.md) records the local rehearsal evidence and remaining gates.
+
 Use the existing deployment checklist for database migrations, storage, Redis, worker health, secret configuration and gateway pricing. Deploy API and frontend together. Run the walkthrough first against an approved staging project. Confirm that background processing completes after closing the browser and that independent user sessions see their own authorized records. Verify CSV content type, PDF pagination and the no-store response header. PR #33 used the existing schema. The customer pilot release below requires migration 0019.
 
 The test suite uses controlled external services. Actual customer data, cold-start processing latency, provider invoices and customer savings have to be verified during the pilot. Cost means cover traced resources. Document review queue duration ends with the first recorded human pilot review. Risk review latency measures detection to first recorded reviewer action among reviewed findings. Neither duration measures active screen time. Historical date ranges reflect current visible source state. Re-exporting after a correction or revocation can change results.

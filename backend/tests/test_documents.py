@@ -76,6 +76,7 @@ async def test_upload_registry_download_and_soft_delete(client, registry, test_s
     assert len(listing.json()) == 1
     signed = await client.get(base + "/download-url", headers=headers)
     assert signed.json() == {"url": "https://storage.test/signed", "expires_in": 3600}
+    assert signed.headers["Cache-Control"] == "no-store"
     assert (await client.delete(base, headers=headers)).status_code == 204
     assert (await client.get(base, headers=headers)).status_code == 404
     assert (await client.get(base + "/download-url", headers=headers)).status_code == 404

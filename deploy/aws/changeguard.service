@@ -1,0 +1,17 @@
+[Unit]
+Description=ChangeGuard hosted pilot
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/bin/bash /opt/changeguard/current/deploy/aws/pilot.sh secrets
+ExecStart=/bin/bash /opt/changeguard/current/deploy/aws/pilot.sh up
+ExecStop=/bin/bash /opt/changeguard/current/deploy/aws/pilot.sh stop
+TimeoutStartSec=400
+TimeoutStopSec=500
+
+[Install]
+WantedBy=multi-user.target

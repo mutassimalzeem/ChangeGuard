@@ -1,0 +1,10 @@
+[Unit]
+Description=ChangeGuard database backup and isolated restore verification
+
+[Timer]
+OnCalendar=*-*-* 02:20:00 UTC
+Persistent=true
+Unit=changeguard-task@backup.service
+
+[Install]
+WantedBy=timers.target
