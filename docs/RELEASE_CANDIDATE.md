@@ -15,9 +15,11 @@ was created in a separate worktree from the fetched `origin/main`; commits
 applied without conflicts. The source diff was then copied by category; no source
 worktree files were reset or discarded.
 
-The follow-up fetch and live GitHub PR query were unavailable in this session.
 The 2026-11-25 verification report recorded 33 closed PRs and no open PRs; that
-is historical. Refresh `origin/main`, PR state and CI before merge or deployment.
+is historical. This candidate has since been pushed as PR #34. At the latest
+check, PR #34 was open and mergeable, based on the recorded `origin/main`, and
+all GitHub Actions checks passed for head `e1779718c7456008251a35e07045cd9262a354f5`.
+Refresh `origin/main`, PR state and CI again before merge or deployment.
 
 ## Change classification and file inventory
 
@@ -151,10 +153,16 @@ for the original uncommitted diff.
 - Docker image builds and hosted smoke were not run because Docker Engine is
   unavailable. Hosted AWS acceptance remains not accepted; see
   `HOSTED_ACCEPTANCE_REPORT.md`.
+- GitHub Actions for PR #34 at `e1779718c7456008251a35e07045cd9262a354f5`:
+  lint, production Docker build, security/red-team, integration, type check,
+  golden dataset gates and unit tests all passed. The first CI attempt failed
+  because Sentry SDK 3.x was selected; after pinning `<3`, the replacement run
+  passed. The PR remains subject to review and approval.
 
 ## Deployment prerequisites
 
-- Refresh GitHub branch/PR/CI state and obtain review approval for this branch.
+- Refresh GitHub branch/PR/CI state, obtain review approval, and merge the
+  approved candidate before deployment.
 - Provide the approved non-production AWS account/role, `us-east-1` VPC and two
   public subnets in distinct AZs, public Route 53 zone, pilot hostname, SNS
   operations topic, private ECR repositories, quotas and spend approval.

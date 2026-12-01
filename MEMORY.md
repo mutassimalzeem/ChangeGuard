@@ -563,8 +563,10 @@ round-trip need a disposable PostgreSQL/pgvector service; Docker image builds,
 AWS/cfn-lint validation, hosted smoke and all hosted acceptance remain pending.
 PR #34 is open at `https://github.com/mutassimalzeem/ChangeGuard/pull/34`.
 Its first CI run exposed the unbounded Sentry SDK major-version range; the
-candidate now pins `<3` and local CI-equivalent type and Sentry checks pass. The
-new CI run must complete before review. A separate repository-wide mypy run
-retains one error in an unchanged extraction fixture. Do not tag
+candidate now pins `<3`; all PR checks passed for head
+`e1779718c7456008251a35e07045cd9262a354f5`. A separate repository-wide mypy
+run retains one error in an unchanged extraction fixture. Review/approval,
+merge, migration round-trip, deployment and hosted acceptance remain pending.
+Do not tag
 `v0.1.0-rc.1` until the reviewed candidate is merged. No hosted acceptance or
 customer savings have been established.
